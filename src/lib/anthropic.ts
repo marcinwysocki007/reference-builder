@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { AGENCY_NAMES_LABEL } from "./agency-name";
 import { DOMAIN_CONTEXT } from "./branding";
 
 const apiKey = process.env.ANTHROPIC_API_KEY;
@@ -28,7 +29,7 @@ HARTE FORMAT-REGELN:
 - Format: Fließtext mit klaren Absätzen, getrennt durch eine Leerzeile (\\n\\n)
 - KEIN Markdown, KEINE Sterne, KEINE Bullets, KEINE Überschriften wie "## Empfehlung"
 - KEIN "Sehr geehrte Damen und Herren" am Anfang — das setzt das Layout, du beginnst direkt mit dem ersten Inhalts-Absatz
-- KEINE Grußformel am Ende ("Mit freundlichen Grüßen", Unterschrift) — auch das setzt das Layout
+- KEINE Grußformel am Ende ("Mit freundlichen Grüßen") und keine Unterschrift
 - KEINE Anführungszeichen um Eigennamen
 - Verwende den Vornamen + Anfangsbuchstaben des Nachnamens (z.B. "Maria K." statt "Maria Kowalska") — Datenschutz
 
@@ -49,7 +50,7 @@ TONALITÄT:
 
 VERBOTEN:
 - Klientennamen, Adressen, Telefonnummern, sonstige Drittpersonen-PII
-- Marken-/Firmennamen außerhalb der Agentur
+- Marken-/Firmennamen, auch der Name der Agentur selbst (${AGENCY_NAMES_LABEL}) — schreibe "wir" oder "unsere Agentur"
 - Falsche oder spekulative Aussagen
 
 Gib NUR den fertigen Brieftext zurück, ohne Vorrede, ohne JSON, ohne Code-Block.`;
@@ -126,6 +127,7 @@ BLURBS:
 ALLGEMEIN:
 - Kein Markdown, keine Bullets, keine Sternchen.
 - Keine Klientennamen, keine Kontaktdaten, keine Drittpersonen, keine fremden Marken-/Firmennamen außer dem Aussteller des jeweiligen Dokuments.
+- Den Namen der Agentur (${AGENCY_NAMES_LABEL}) NIE nennen, auch nicht als Aussteller.
 - "items" hat EXAKT so viele Einträge wie Dokumente, in derselben Reihenfolge.
 - WICHTIG: Innerhalb der String-Werte (title, blurb, overview) NIEMALS das Zeichen " (ASCII-Anführungszeichen) verwenden — auch nicht für Zitate von Institutionsnamen. Wenn du etwas hervorheben willst, nimm einfache Apostrophe ' oder verzichte ganz auf Anführungszeichen. Beispiel: schreibe Złota Jesień, NICHT „Złota Jesień".`;
 
@@ -323,70 +325,6 @@ export async function generateAgencyAttestation(opts: {
     ],
   });
   return extractText(res.content);
-}
-
-export interface PIIFinding {
-  excerpt: string;
-  category: string;
-  reason: string;
-}
-
-const PII_SYSTEM = `Du prüfst Pflegedokumente nach DSGVO (RODO). Identifiziere personenbezogene Daten DRITTER, die geschwärzt werden sollten:
-- Vor- und Nachnamen von Klienten, deren Angehörigen, anderen Pflegekräften
-- Adressen, Telefonnummern, E-Mail-Adressen
-- Geburtsdaten, Versicherungsnummern Dritter
-Die Pflegekraft selbst (Name, Geburtsname) ist NICHT zu schwärzen.
-
-Gib die Liste der gefundenen PII-Stellen über das Tool report_pii_findings zurück.`;
-
-export async function detectPII(opts: {
-  text: string;
-  caregiverFullName: string;
-}): Promise<PIIFinding[]> {
-  const res = await anthropic.messages.create({
-    model: MODEL,
-    max_tokens: 2500,
-    system: PII_SYSTEM,
-    tools: [
-      {
-        name: "report_pii_findings",
-        description: "Liste der gefundenen PII-Stellen im Dokumenttext.",
-        input_schema: {
-          type: "object",
-          properties: {
-            findings: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  excerpt: {
-                    type: "string",
-                    description: "Exakter Textabschnitt aus dem Dokument.",
-                  },
-                  category: {
-                    type: "string",
-                    enum: ["name", "address", "phone", "email", "other"],
-                  },
-                  reason: { type: "string" },
-                },
-                required: ["excerpt", "category", "reason"],
-              },
-            },
-          },
-          required: ["findings"],
-        },
-      },
-    ],
-    tool_choice: { type: "tool", name: "report_pii_findings" },
-    messages: [
-      {
-        role: "user",
-        content: `Pflegekraft (NICHT schwärzen): ${opts.caregiverFullName}\n\nDokumenttext:\n${opts.text}`,
-      },
-    ],
-  });
-  const input = firstToolInput(res) as { findings?: PIIFinding[] } | null;
-  return Array.isArray(input?.findings) ? input.findings : [];
 }
 
 export interface ExtractedProfile {

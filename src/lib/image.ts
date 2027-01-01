@@ -45,8 +45,8 @@ export async function softVignetteBackground(input: Buffer): Promise<Buffer> {
   const W = meta.width ?? 0;
   const H = meta.height ?? 0;
   if (!W || !H) return input;
-  // Warm off-white that reads as "fine paper", compatible with the Vitanas
-  // coral on the cover page. Pure white would feel clinical.
+  // Warm off-white that reads as "fine paper", compatible with the
+  // cover page. Pure white would feel clinical.
   const cream = "#faf6ef";
   // Vignette starts transparent at center, becomes 70% opaque by 80% of
   // radius, fully opaque at the corners — so corners disappear, mid-edges
@@ -104,55 +104,19 @@ export async function thumbnail(input: Buffer, size = 240): Promise<Buffer> {
     .toBuffer();
 }
 
-// Generate a smooth linear gradient as a PNG buffer. Used as the cover band
-// background in the PDF — gives a far more premium feel than a flat fill.
-// Stops are { offset: 0..1, color: "#rrggbb" }. Direction is top→bottom.
-export async function gradientPng(opts: {
-  width: number;
-  height: number;
-  stops: Array<{ offset: number; color: string }>;
-}): Promise<Buffer> {
-  const stopsSvg = opts.stops
-    .map(
-      (s) =>
-        `<stop offset="${(s.offset * 100).toFixed(1)}%" stop-color="${s.color}"/>`,
-    )
-    .join("");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${opts.width}" height="${opts.height}">
-    <defs>
-      <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">${stopsSvg}</linearGradient>
-    </defs>
-    <rect width="${opts.width}" height="${opts.height}" fill="url(#g)"/>
-  </svg>`;
-  return sharp(Buffer.from(svg)).png().toBuffer();
-}
-
-// Shade a hex color by a percentage (positive = lighter, negative = darker).
-export function shadeHex(hex: string, percent: number): string {
-  const m = hex.replace(/^#/, "");
-  let r = parseInt(m.slice(0, 2), 16);
-  let g = parseInt(m.slice(2, 4), 16);
-  let b = parseInt(m.slice(4, 6), 16);
-  const f = 1 + percent / 100;
-  r = Math.max(0, Math.min(255, Math.round(r * f)));
-  g = Math.max(0, Math.min(255, Math.round(g * f)));
-  b = Math.max(0, Math.min(255, Math.round(b * f)));
-  return "#" + [r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("");
-}
-
-// Circular-crop a portrait photo to a transparent PNG. Used at PDF render
-// time to give the cover photo a polished round shape on the coral band.
-export async function roundPortrait(
+// Portrait with rounded corners as a transparent PNG, for the PDF header.
+export async function framedPortrait(
   input: Buffer,
-  size = 300,
+  width: number,
+  height: number,
+  radius: number,
 ): Promise<Buffer> {
-  const radius = size / 2;
   const mask = Buffer.from(
-    `<svg width="${size}" height="${size}"><circle cx="${radius}" cy="${radius}" r="${radius}" fill="white"/></svg>`,
+    `<svg width="${width}" height="${height}"><rect width="${width}" height="${height}" rx="${radius}" fill="white"/></svg>`,
   );
   return sharp(input)
     .rotate()
-    .resize({ width: size, height: size, fit: "cover", position: "top" })
+    .resize({ width, height, fit: "cover", position: "top" })
     .composite([{ input: mask, blend: "dest-in" }])
     .png()
     .toBuffer();

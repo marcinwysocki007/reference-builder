@@ -28,49 +28,47 @@ git push -u origin main
 2. **„New" → „Blueprint"** klicken
 3. **„Connect GitHub"** falls noch nicht verbunden — Render-App in GitHub installieren und Zugriff auf das Repo geben
 4. Repo `pk-referenzen` auswählen → **„Connect"**
-5. Render liest `render.yaml` und schlägt zwei Ressourcen vor:
-   - **Postgres-DB** `pk-referenzen-db` (Free Plan, 90 Tage Trial)
+5. Render liest `render.yaml` und schlägt eine Ressource vor:
    - **Web Service** `pk-referenzen` (Starter Plan, $7/Monat)
 6. **„Apply"** klicken
-7. Beide Ressourcen werden erstellt. **Web Service braucht noch einen API-Key:**
+7. Der Web Service wird erstellt. **Er braucht noch API-Key und Passwort:**
    - Auf den Service klicken → **„Environment"** in der Sidebar
    - Bei `ANTHROPIC_API_KEY`: **„Add value"** → deinen neuen Anthropic-Key einfügen
      - (Falls du noch keinen hast: [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys))
+   - Bei `TOOL_PASSWORD`: ein Passwort mit mindestens 12 Zeichen eintragen. Ohne Passwort bleibt das Tool gesperrt
    - **„Save Changes"** — der Deploy startet jetzt automatisch
 8. Warten (~5-7 Min für den ersten Build). Logs siehst du live.
 9. Wenn Status = **„Live"**, klicke oben auf die URL (z.B. `pk-referenzen.onrender.com`)
 
 ## 3. Erster Smoke Test
 
-- Öffne die URL → du siehst die leere Caregivers-Liste (sauberer Start, keine alten Daten)
+- Öffne die URL, gib das Passwort ein (Benutzername beliebig) → du siehst die leere Caregivers-Liste (sauberer Start, keine alten Daten)
 - „+ Neue Pflegekraft" → Profil-PDF hochladen oder Name eintippen
 - Foto + Dokumente hochladen
 - Sektion-PDF erstellen → sollte runtergeladen werden
 
 ## 4. Beim Tester verteilen
 
-- Schick einfach die URL an die Tester
-- **Achtung**: aktuell ohne Auth — wer die URL hat, sieht alles und kann alles. Ist OK für Test-Kreis von 2-5 vertrauten Leuten.
-- Wenn Auth nötig: in einem Folgeschritt (NextAuth oder Basic-Pass) — sag Bescheid
+- Schick den Testern die URL und getrennt davon das Passwort
+- Passwort ändern: bei Render unter „Environment“ den Wert `TOOL_PASSWORD` ändern
 
 ## Wichtige Kosten
 
 - Render Web Service Starter: **$7/Monat** (inkl. 24/7 uptime, kein Spin-Down)
 - Render Persistent Disk (1 GB): **$0.25/Monat**
-- Render Postgres Free: **$0** für 90 Tage, danach **$7/Monat** (basic-256mb)
 - Anthropic API: **~$0.05-0.15 pro Dokument** je nach Größe (Opus für Vision-PII ist der teure Posten)
 
-Grobe Monats-Schätzung: ~$15-20 fix + API-Verbrauch.
+Die Datenbank liegt auf der Disk und kostet nichts extra.
 
 ## Updates
 
-Jeder `git push` auf `main` löst automatisch einen neuen Deploy aus. Schema-Änderungen (Prisma) werden beim Build per `prisma db push` angewandt — bei additiven Changes ohne Datenverlust, bei destruktiven verweigert Prisma den Deploy und du musst manuell migrieren.
+Jeder `git push` auf `main` löst automatisch einen neuen Deploy aus. Schema-Änderungen (Prisma) werden beim Start per `prisma db push` angewandt — bei additiven Changes ohne Datenverlust, bei destruktiven verweigert Prisma den Deploy und du musst manuell migrieren.
 
 ## Troubleshooting
 
 **Build schlägt fehl mit `sharp`-Fehler**: Render-Linux braucht die Linux-Binaries. Sind als optionalDependencies in `package.json` — falls trotzdem Probleme: in der Render-Service-Shell `npm rebuild sharp` laufen lassen.
 
-**Build schlägt fehl mit `prisma db push`**: meist DB nicht ready. Service → Manual Deploy → Clear build cache.
+**Start schlägt fehl mit `prisma db push`**: prüfen, ob die Disk unter `/var/data` eingehängt ist und `STORAGE_DIR` dorthin zeigt.
 
 **Funktion läuft in Timeout**: Render Web Services haben kein Timeout-Limit. Falls trotzdem 502 nach 90s: prüfen ob die Anthropic-API antwortet oder den Key kontingent gerast hat.
 

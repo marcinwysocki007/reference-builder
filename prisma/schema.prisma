@@ -7,10 +7,9 @@ generator client {
 }
 
 datasource db {
-  // Local dev uses Postgres too — set DATABASE_URL=postgresql://… in .env
-  // or point to a local Docker postgres. SQLite is no longer supported
-  // because Render's web service doesn't ship it.
-  provider = "postgresql"
+  // One SQLite file. Online it lives on the persistent disk next to the uploads;
+  // scripts/start.mjs sets DATABASE_URL and applies this schema on each start.
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 

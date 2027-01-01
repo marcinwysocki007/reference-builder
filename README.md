@@ -10,8 +10,8 @@ DE-Übersetzung in einem Dokument, RODO/DSGVO-konform).
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/marcinwysocki007/reference-builder)
 
-Render liest `render.yaml`, legt Postgres-DB + Web-Service + 1 GB Disk an. Danach im
-Service-Settings noch `ANTHROPIC_API_KEY` setzen → fertig. Detaillierter Walk-Through
+Render liest `render.yaml`, legt Web-Service + 1 GB Disk an. Danach in den
+Service-Settings noch `ANTHROPIC_API_KEY` und `TOOL_PASSWORD` setzen → fertig. Detaillierter Walk-Through
 in [DEPLOY.md](DEPLOY.md).
 
 ## Features
@@ -26,7 +26,9 @@ in [DEPLOY.md](DEPLOY.md).
   - Drittpersonen-PII-Erkennung (RODO / DSGVO)
   - Warme, professionelle Deckblatt-Zusammenfassung
 - Inline-Editor für Übersetzung und Bestätigung — KI ist ein Vorschlag, kein Diktat
-- Schwärzungs-Review (v1: textbasierte Bestätigungen; geometrisches Zeichnen geplant)
+- Automatische Schwärzung von Personendaten und Agenturnamen in Foto- und PDF-Originalen, mit Review
+- PDF-Originale landen als Bild im Export
+- Ein gemeinsames Passwort (`TOOL_PASSWORD`) vor Seiten, Dateien und API
 - Konfigurierbares PDF-Branding (Logo / Farben / Slogan / URL) via Env-Variablen
 
 ## Setup
@@ -41,9 +43,9 @@ npm run dev            # http://localhost:3000
 ## Stack
 
 - Next.js 15 (App Router) + TypeScript + Tailwind 4
-- Prisma + SQLite (lokal) → migrationsfähig zu Postgres
+- Prisma + SQLite, eine Datei (online auf der Render-Disk)
 - Anthropic SDK (Claude Opus 4.7 / Sonnet 4.6 / Haiku 4.5 — per `ANTHROPIC_MODEL`)
-- pdf-lib (Composing), pdfjs-dist (Text-Extraktion), tesseract.js (OCR), sharp (Bild)
+- pdf-lib (Composing), pdfjs-dist + @napi-rs/canvas (Text und Seitenbilder), tesseract.js (OCR), sharp (Bild)
 
 ## REST API
 
@@ -52,7 +54,7 @@ Schnelltest:
 
 ```bash
 # Pflegekraft anlegen
-curl -X POST http://localhost:3000/api/caregivers \
+curl -u "team:$TOOL_PASSWORD" -X POST http://localhost:3000/api/caregivers \
   -H "Content-Type: application/json" \
   -d '{"firstName":"Anna","lastName":"Nowak","languages":"PL, DE B1"}'
 
@@ -77,23 +79,22 @@ curl -X POST http://localhost:3000/api/exports \
 
 ## Deployment (Skizze)
 
-- Postgres statt SQLite: `DATABASE_URL=postgresql://…`, dann `npx prisma db push`
+- Datenbank: `npm start` legt `referenzen.db` in `STORAGE_DIR` an und gleicht das Schema ab
 - Persistent storage: S3-kompatibel statt lokalem `./storage` — `src/lib/storage.ts` ist der einzige Ort, der angepasst werden muss
-- Auth: vor Production einen Layer davor (NextAuth / Clerk / eigener API-Key-Check)
+- Zugang: Basic Auth mit `TOOL_PASSWORD`, Benutzername beliebig; API-Aufrufe brauchen `curl -u "team:…"`
 - `sharp` braucht native libs — auf Vercel funktioniert es nativ, auf eigenen Servern Node 20 empfohlen
 
 ## Branding
 
-Tool-UI und exportiertes PDF werden über Env-Variablen gebrandet — siehe `.env.example`.
+Die Tool-UI wird über Env-Variablen gebrandet — siehe `.env.example`. Die exportierten PDFs sind bewusst
+neutral: kein Firmenname, keine Internetadresse, keine Firmenfarbe. Familien sollen nicht sehen, für welche
+Agentur die Pflegekraft arbeitet. In den Originalen wird der Name verdeckt, wenn ihn die Texterkennung findet. Logos erkennt sie nicht.
 Standardmäßig ist alles neutral („Referenzen-Tool", grauer Akzent). Setze:
 
 ```bash
 BRAND_TOOL_NAME="Deine Firma · Referenzen"      # erscheint im UI-Header
-BRAND_PDF_NAME="Deine Firma"                    # erscheint auf dem PDF-Deckblatt
-BRAND_PDF_TAGLINE="Dein Slogan"                 # optional, unter dem Namen
-BRAND_PDF_FOOTER_URL="deine-firma.de"           # rechts unten im Footer
-BRAND_PDF_LOGO_PATH="./public/brand/logo.png"   # optional, ersetzt Name + Slogan im PDF
-BRAND_PRIMARY="#3b3b46"                         # Hex, Akzentfarbe Tool + PDF
+AGENCY_NAMES="Deine Firma"                      # diese Namen dürfen in keiner PDF stehen (Komma-getrennt)
+BRAND_PRIMARY="#3b3b46"                         # Hex, Akzentfarbe Tool
 BRAND_PRIMARY_SOFT="#d6d6dc"                    # Hex, weichere Variante (Section-Dividers etc.)
 BRAND_PRIMARY_TINT="#eeeef2"                    # Hex, ganz hellte Variante (Badges)
 ```

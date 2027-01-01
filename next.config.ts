@@ -15,6 +15,7 @@ const nextConfig: NextConfig = {
   // they resolve from node_modules at runtime (workers, native bindings).
   serverExternalPackages: [
     "pdfjs-dist",
+    "@napi-rs/canvas",
     "tesseract.js",
     "sharp",
     "@react-pdf/renderer",

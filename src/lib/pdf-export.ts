@@ -3,39 +3,23 @@ import fontkit from "@pdf-lib/fontkit";
 import path from "node:path";
 import { promises as fs } from "node:fs";
 import { readFile } from "./storage";
-import {
-  roundPortrait,
-  gradientPng,
-  shadeHex,
-  pixelatePIIRegions,
-} from "./image";
+import { namesAgency } from "./agency-name";
+import { framedPortrait, pixelatePIIRegions } from "./image";
+import { renderPdfPages } from "./pdf-pages";
 import {
   DOCUMENT_TYPE_LABELS_DE_PLURAL,
   type DocumentType,
 } from "./types";
-import { BRANDING } from "./branding";
 
+// The PDFs go to families and partner agencies: neutral colors, and no agency name or web address.
 const TEXT_RGB = rgb(0.12, 0.12, 0.12);
 const MUTED_RGB = rgb(0.42, 0.42, 0.42);
+const LINE_RGB = rgb(0.88, 0.88, 0.87);
+const PANEL_RGB = rgb(0.955, 0.955, 0.95);
 
 const PAGE_W = 595.28; // A4 portrait, points
 const PAGE_H = 841.89;
 const MARGIN = 50;
-
-function hexToRgb(hex: string) {
-  const m = hex.trim().replace(/^#/, "");
-  const r = parseInt(m.slice(0, 2), 16) / 255;
-  const g = parseInt(m.slice(2, 4), 16) / 255;
-  const b = parseInt(m.slice(4, 6), 16) / 255;
-  return rgb(
-    isFinite(r) ? r : 0.23,
-    isFinite(g) ? g : 0.23,
-    isFinite(b) ? b : 0.27,
-  );
-}
-
-const BRAND_RGB = hexToRgb(BRANDING.primary);
-const BRAND_SOFT_RGB = hexToRgb(BRANDING.primarySoft);
 
 // Embed Noto Sans (Regular + Bold) so we get proper Polish (ś, ł, ż, ą, …)
 // and other extended Latin glyphs. Falls back to Helvetica if the TTFs are
@@ -124,9 +108,8 @@ export interface LetterExportInput {
   letterText: string;
 }
 
-// Self-contained recommendation letter PDF: branded header band with photo
-// and caregiver name, then the letter body in a warm letter layout, then a
-// signature line.
+// Self-contained recommendation letter PDF: photo and caregiver name, then the
+// letter body. No greeting or signature: there is no sender name to put below.
 export async function renderLetterPDF(
   input: LetterExportInput,
 ): Promise<Buffer> {
@@ -146,22 +129,15 @@ export async function renderLetterPDF(
   page.drawText("Empfehlungsschreiben", {
     x: MARGIN,
     y: afterHeader,
-    size: 30,
+    size: 20,
     font: fontBold,
-    color: BRAND_RGB,
+    color: TEXT_RGB,
   });
-  let y = afterHeader - 16;
-  page.drawLine({
-    start: { x: MARGIN, y },
-    end: { x: MARGIN + 80, y },
-    thickness: 1.2,
-    color: BRAND_SOFT_RGB,
-  });
-  y -= 36;
+  const y = afterHeader - 34;
 
-  // Letter body. Salutation/closing are added by the renderer so the AI
-  // doesn't have to produce them (and so they stay consistent visually).
-  page = drawLetterBody(pdf, page, font, fontBold, input.letterText, y);
+  // Letter body. The salutation is added by the renderer so the AI doesn't
+  // have to produce it (and so it stays consistent visually).
+  page = drawLetterBody(pdf, page, font, input.letterText, y);
 
   drawFooter(page, font);
   const bytes = await pdf.save();
@@ -172,7 +148,6 @@ function drawLetterBody(
   pdf: PDFDocument,
   startPage: Page,
   font: Font,
-  fontBold: Font,
   body: string,
   startY: number,
 ): Page {
@@ -180,7 +155,7 @@ function drawLetterBody(
   const wrapWidth = PAGE_W - 2 * MARGIN;
   const lineH = 17;
   const paragraphGap = 9;
-  const minY = MARGIN + 110; // leave room for closing + signature line + footer
+  const minY = MARGIN + 60; // leave room for the footer
 
   let y = startY;
 
@@ -210,50 +185,15 @@ function drawLetterBody(
     y -= paragraphGap;
   }
 
-  // Closing
-  if (y < minY) {
-    drawFooter(page, font);
-    page = pdf.addPage([PAGE_W, PAGE_H]);
-    y = PAGE_H - MARGIN;
-  }
-  y -= 6;
-  page.drawText("Mit freundlichen Grüßen", {
-    x: MARGIN,
-    y,
-    size: 12,
-    font,
-    color: TEXT_RGB,
-  });
-  y -= 56;
-
-  // Signature line
-  page.drawLine({
-    start: { x: MARGIN, y },
-    end: { x: MARGIN + 200, y },
-    thickness: 0.5,
-    color: BRAND_SOFT_RGB,
-  });
-  y -= 14;
-  const signatureName = BRANDING.pdfBrandName || "";
-  if (signatureName) {
-    page.drawText(sanitize(signatureName), {
-      x: MARGIN,
-      y,
-      size: 10,
-      font: fontBold,
-      color: MUTED_RGB,
-    });
-  }
   return page;
 }
 
 type Font = Awaited<ReturnType<PDFDocument["embedFont"]>>;
 type Page = ReturnType<PDFDocument["addPage"]>;
 
-// Branded header band: smooth coral gradient spanning the page top with the
-// caregiver name on the left (large, white) and a circular photo on the
-// right framed by a subtle white ring. Returns the Y where the next content
-// block should start.
+// Header like the caregiver profile in the portals: portrait with rounded
+// corners on the left, the name beside it, white background. Returns the Y
+// where the next content block should start.
 async function drawCaregiverHeader(
   pdf: PDFDocument,
   page: Page,
@@ -261,100 +201,52 @@ async function drawCaregiverHeader(
   fontBold: Font,
   caregiver: ExportInput["caregiver"],
 ): Promise<number> {
-  const bandH = 108;
-  const bandY = PAGE_H - bandH;
-
-  // 3-stop vertical gradient: subtle highlight at top, primary in middle,
-  // slightly deeper at bottom — gives the band a soft "glow" feel without
-  // being garish.
-  const gradBuf = await gradientPng({
-    width: Math.round(PAGE_W * 2),
-    height: Math.round(bandH * 2),
-    stops: [
-      { offset: 0, color: shadeHex(BRANDING.primary, 6) },
-      { offset: 0.55, color: BRANDING.primary },
-      { offset: 1, color: shadeHex(BRANDING.primary, -8) },
-    ],
-  });
-  const gradImg = await pdf.embedPng(gradBuf);
-  page.drawImage(gradImg, {
-    x: 0,
-    y: bandY,
-    width: PAGE_W,
-    height: bandH,
-  });
-
-  // Hairline shadow under the band — adds a slight "lift" to suggest depth.
-  page.drawRectangle({
-    x: 0,
-    y: bandY - 1.5,
-    width: PAGE_W,
-    height: 1.5,
-    color: BRAND_SOFT_RGB,
-  });
-
-  // Photo on the right, circular, with a soft white ring frame.
-  const photoSize = 76;
-  const photoX = PAGE_W - MARGIN - photoSize;
-  const photoY = bandY + (bandH - photoSize) / 2;
+  const photoW = 92;
+  const photoH = 116;
+  const top = PAGE_H - MARGIN;
+  let nameX = MARGIN;
+  let bottom = top - 40;
   if (caregiver.photoPath) {
     try {
-      const buf = await readFile(caregiver.photoPath);
-      // White ring frame: drawn first, slightly larger than the photo.
-      const cx = photoX + photoSize / 2;
-      const cy = photoY + photoSize / 2;
-      page.drawCircle({
-        x: cx,
-        y: cy,
-        size: photoSize / 2 + 2.5,
-        color: rgb(1, 1, 1),
-        opacity: 0.92,
-      });
-      const rounded = await roundPortrait(buf, photoSize * 3);
-      const img = await pdf.embedPng(rounded);
-      page.drawImage(img, {
-        x: photoX,
-        y: photoY,
-        width: photoSize,
-        height: photoSize,
-      });
-    } catch {
-      /* ignore */
+      const portrait = await framedPortrait(await readFile(caregiver.photoPath), photoW * 4, photoH * 4, 44);
+      const img = await pdf.embedPng(portrait);
+      page.drawImage(img, { x: MARGIN, y: top - photoH, width: photoW, height: photoH });
+      nameX = MARGIN + photoW + 22;
+      bottom = top - photoH;
+    } catch (err) {
+      console.error("[pdf-header-photo]", err);
     }
   }
 
-  // Name on the left, vertically centered in the band.
-  const nameX = MARGIN;
-  const nameSize = 30;
-  const nameY = bandY + bandH / 2 - 4;
+  const middle = (top + bottom) / 2;
+  const nameY = caregiver.formerName ? middle : middle - 8;
   page.drawText(sanitize(formatName(caregiver.firstName, caregiver.lastName)), {
     x: nameX,
     y: nameY,
-    size: nameSize,
+    size: 24,
     font: fontBold,
-    color: rgb(1, 1, 1),
+    color: TEXT_RGB,
   });
   if (caregiver.formerName) {
     page.drawText(sanitize(`ehemalig ${caregiver.formerName}`), {
       x: nameX,
-      y: nameY - 18,
-      size: 10.5,
+      y: nameY - 20,
+      size: 11,
       font,
-      color: rgb(1, 1, 1),
+      color: MUTED_RGB,
     });
   }
 
-  // Generous breathing room below the band.
-  return bandY - 48;
+  return bottom - 50;
 }
 
 function drawFooter(page: Page, font: Font) {
-  // Hairline above the footer text — thin and coral-soft for elegance.
+  // Hairline above the footer text.
   page.drawLine({
     start: { x: MARGIN, y: MARGIN + 32 },
     end: { x: PAGE_W - MARGIN, y: MARGIN + 32 },
-    thickness: 0.4,
-    color: BRAND_SOFT_RGB,
+    thickness: 0.6,
+    color: LINE_RGB,
   });
   page.drawText(`Erstellt am ${formatDate(new Date())}`, {
     x: MARGIN,
@@ -363,15 +255,6 @@ function drawFooter(page: Page, font: Font) {
     font,
     color: MUTED_RGB,
   });
-  if (BRANDING.pdfFooterUrl) {
-    page.drawText(BRANDING.pdfFooterUrl, {
-      x: PAGE_W - MARGIN - font.widthOfTextAtSize(BRANDING.pdfFooterUrl, 8.5),
-      y: MARGIN + 16,
-      size: 8.5,
-      font,
-      color: MUTED_RGB,
-    });
-  }
 }
 
 async function drawSectionCover(
@@ -395,20 +278,11 @@ async function drawSectionCover(
   page.drawText(sanitize(title), {
     x: MARGIN,
     y: headerEndY,
-    size: 30,
+    size: 20,
     font: fontBold,
-    color: BRAND_RGB,
+    color: TEXT_RGB,
   });
-  let y = headerEndY - 16;
-
-  // Soft accent line under the heading — wider, lighter color for elegance.
-  page.drawLine({
-    start: { x: MARGIN, y },
-    end: { x: MARGIN + 80, y },
-    thickness: 1.2,
-    color: BRAND_SOFT_RGB,
-  });
-  y -= 30;
+  let y = headerEndY - 32;
 
   // Overview paragraph — slightly larger, more breathing room.
   for (const line of wrapText(input.overview, font, 11.5, PAGE_W - 2 * MARGIN)) {
@@ -420,7 +294,7 @@ async function drawSectionCover(
 
   // Per-document list. Continues onto fresh pages if it overflows.
   const NUM_X = MARGIN;
-  const ITEM_X = MARGIN + 28; // indent for title + body, leaving room for number
+  const ITEM_X = MARGIN + 40; // indent for title + body, leaving room for number
   const ITEM_WRAP = PAGE_W - ITEM_X - MARGIN;
 
   for (let i = 0; i < input.documents.length; i++) {
@@ -432,7 +306,7 @@ async function drawSectionCover(
     // trainingTopic is intentionally NOT shown — blurb covers it in German
     // and the raw OCR'd topic is often still Polish.
     const metaParts: string[] = [];
-    if (d.issuedBy) metaParts.push(d.issuedBy);
+    if (d.issuedBy && !namesAgency(d.issuedBy)) metaParts.push(d.issuedBy);
     if (d.issuedAt) metaParts.push(formatDate(d.issuedAt));
     const metaLines = metaParts.length
       ? wrapText(metaParts.join(" · "), font, 10, ITEM_WRAP)
@@ -452,14 +326,15 @@ async function drawSectionCover(
       y = PAGE_H - MARGIN;
     }
 
-    // Number — slightly larger, regular weight, coral — reads as section
-    // marker rather than competing with the title weight.
-    page.drawText(String(i + 1).padStart(2, "0"), {
-      x: NUM_X,
+    // Number in a soft grey circle, like the icons in the profile.
+    const num = String(i + 1);
+    page.drawCircle({ x: NUM_X + 13, y: y + 4, size: 13, color: PANEL_RGB });
+    page.drawText(num, {
+      x: NUM_X + 13 - fontBold.widthOfTextAtSize(num, 11) / 2,
       y,
-      size: 13,
-      font,
-      color: BRAND_RGB,
+      size: 11,
+      font: fontBold,
+      color: MUTED_RGB,
     });
 
     // Title — bold, larger.
@@ -510,34 +385,27 @@ async function appendOriginalPages(
   try {
     const buf = await readFile(doc.originalPath);
     if (doc.originalMime === "application/pdf") {
-      const src = await PDFDocument.load(buf, { ignoreEncryption: true });
-      const indices = src.getPageIndices();
-      const copied = await pdf.copyPages(src, indices);
-      copied.forEach((p, i) => {
-        pdf.addPage(p);
-        const { width: pw, height: ph } = p.getSize();
-        applyRedactions(
-          p,
-          doc.redactionBoxes.filter((b) => b.page === i),
-          { x: 0, y: 0, width: pw, height: ph },
+      const pages = await renderPdfPages(buf);
+      for (const [i, p] of pages.entries()) {
+        const jpeg = await pixelatePIIRegions(
+          p.jpeg,
+          approvedBoxes(doc, i),
+          REDACT_PAD,
         );
-      });
+        const page = pdf.addPage([p.width, p.height]);
+        page.drawImage(await pdf.embedJpg(jpeg), {
+          x: 0,
+          y: 0,
+          width: p.width,
+          height: p.height,
+        });
+      }
     } else if (doc.originalMime.startsWith("image/")) {
       // Pre-process: pixelate any approved PII regions in the source image
       // before embedding. Pixelation blends with the document grain much
       // more naturally than an opaque overlay.
-      const approvedBoxes = doc.redactionBoxes.filter(
-        (b) => b.page === 0 && b.approved && b.width > 0 && b.height > 0,
-      );
-      const sourceBuf =
-        approvedBoxes.length > 0
-          ? await pixelatePIIRegions(buf, approvedBoxes, {
-              // Tight padding — OCR-anchored boxes are accurate to the
-              // word, so only need a thin halo to absorb anti-aliasing.
-              padX: 0.008,
-              padY: 0.006,
-            })
-          : buf;
+      const boxes = approvedBoxes(doc, 0);
+      const sourceBuf = await pixelatePIIRegions(buf, boxes, REDACT_PAD);
 
       const page = pdf.addPage([PAGE_W, PAGE_H]);
       const img =
@@ -559,42 +427,14 @@ async function appendOriginalPages(
   }
 }
 
-// Paper-cream "sticker" overlay used to hide PII without the visual harshness
-// of a black bar. Tones chosen to blend with typical scanned paper.
-const REDACT_FILL = rgb(0.965, 0.94, 0.86);
-const REDACT_BORDER = rgb(0.86, 0.83, 0.74);
+// Tight padding: OCR-anchored boxes are accurate to the word, so they only need
+// a thin halo to absorb anti-aliasing.
+const REDACT_PAD = { padX: 0.008, padY: 0.006 };
 
-// Apply redaction overlays to a page. `canvas` is the rectangle (in page
-// coords) onto which the normalized box coords were originally measured —
-// for embedded image docs that's the displayed image rect; for embedded PDF
-// pages it's the full page.
-function applyRedactions(
-  page: ReturnType<PDFDocument["addPage"]>,
-  boxes: ExportInput["documents"][number]["redactionBoxes"],
-  canvas: { x: number; y: number; width: number; height: number },
-) {
-  for (const b of boxes) {
-    if (!b.approved) continue;
-    if (b.width <= 0 || b.height <= 0) continue;
-    // Boxes are normalized 0..1 with origin TOP-LEFT of the canvas rect.
-    // pdf-lib uses origin BOTTOM-LEFT of the page, so we flip y.
-    const padX = canvas.width * 0.005;
-    const padY = canvas.height * 0.005;
-    const x = canvas.x + b.x * canvas.width - padX;
-    const y =
-      canvas.y + canvas.height - (b.y + b.height) * canvas.height - padY;
-    const w = b.width * canvas.width + 2 * padX;
-    const h = b.height * canvas.height + 2 * padY;
-    page.drawRectangle({
-      x,
-      y,
-      width: w,
-      height: h,
-      color: REDACT_FILL,
-      borderColor: REDACT_BORDER,
-      borderWidth: 0.4,
-    });
-  }
+function approvedBoxes(doc: ExportInput["documents"][number], page: number) {
+  return doc.redactionBoxes.filter(
+    (b) => b.page === page && b.approved && b.width > 0 && b.height > 0,
+  );
 }
 
 // Light sanitizer: Noto Sans handles most printable Unicode (including Polish,

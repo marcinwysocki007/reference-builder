@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { renderSectionPDF, renderLetterPDF } from "@/lib/pdf-export";
 import { saveFile } from "@/lib/storage";
 import { generateSectionOverview } from "@/lib/anthropic";
+import { AGENCY_NAMES_LABEL, namesAgency, withoutAgencyName } from "@/lib/agency-name";
 import { DOCUMENT_TYPES, DOCUMENT_TYPE_LABELS_DE, type DocumentType } from "@/lib/types";
 
 interface RouteCtx {
@@ -47,6 +48,16 @@ export async function POST(_req: NextRequest, { params }: RouteCtx) {
       { status: 422 },
     );
   }
+  // Names are only covered once a document has been processed.
+  if (caregiver.documents.some((d) => d.status !== "READY")) {
+    return NextResponse.json(
+      {
+        error: "documents_not_processed",
+        hint: "Mindestens ein Dokument ist noch nicht fertig verarbeitet. Bitte erst verarbeiten, dann exportieren.",
+      },
+      { status: 422 },
+    );
+  }
 
   const docsForAI = caregiver.documents.map((d) => ({
     type: d.type,
@@ -57,7 +68,7 @@ export async function POST(_req: NextRequest, { params }: RouteCtx) {
     text: [d.translationText, d.ocrText].filter(Boolean).join("\n\n") || "",
   }));
 
-  const overview = await generateSectionOverview({
+  const generated = await generateSectionOverview({
     type,
     caregiver: {
       firstName: caregiver.firstName,
@@ -68,6 +79,11 @@ export async function POST(_req: NextRequest, { params }: RouteCtx) {
     },
     documents: docsForAI,
   });
+  const overview = {
+    overview: withoutAgencyName(generated.overview),
+    titles: generated.titles.map(withoutAgencyName),
+    blurbs: generated.blurbs.map(withoutAgencyName),
+  };
 
   const job = await prisma.exportJob.create({
     data: {
@@ -95,7 +111,7 @@ export async function POST(_req: NextRequest, { params }: RouteCtx) {
         id: d.id,
         type: d.type,
         // Prefer the AI-translated German title for display; fall back to DB title.
-        title: overview.titles[i] || d.title,
+        title: overview.titles[i] || withoutAgencyName(d.title),
         issuedBy: d.issuedBy,
         issuedAt: d.issuedAt,
         trainingTopic: d.trainingTopic,
@@ -154,6 +170,16 @@ async function exportLetter(id: string) {
         error: "no_letter",
         hint:
           "Bitte erst ein Empfehlungsschreiben generieren oder eintragen, bevor du es exportierst.",
+      },
+      { status: 422 },
+    );
+  }
+
+  if (namesAgency(letter)) {
+    return NextResponse.json(
+      {
+        error: "agency_name_in_letter",
+        hint: `Im Empfehlungsschreiben steht noch der Name der Agentur (${AGENCY_NAMES_LABEL}). Bitte im Text entfernen und noch einmal exportieren.`,
       },
       { status: 422 },
     );

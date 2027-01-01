@@ -5,16 +5,14 @@ import { extractText } from "@/lib/extract-text";
 import {
   translateToGerman,
   generateAgencyAttestation,
-  detectPII,
   extractMetadata,
   visionExtractAndOrient,
-  visionDetectPIIBoxes,
   visionDetectDocumentBounds,
   type SupportedImageMime,
 } from "@/lib/anthropic";
 import { readFile, writeFile } from "@/lib/storage";
-import { recognizeWordBoxes } from "@/lib/ocr";
-import { locatePIIBoxesViaOCR } from "@/lib/pii-locate";
+import { findRedactions } from "@/lib/redact";
+import { renderPdfPages } from "@/lib/pdf-pages";
 import { extractLargestImageFromPDF } from "@/lib/pdf-extract-image";
 import {
   enhanceDocument,
@@ -208,81 +206,36 @@ export async function POST(req: NextRequest, { params }: RouteCtx) {
         where: { documentId: id, source: "ai" },
       });
 
-      if (doc.originalMime.startsWith("image/")) {
-        // Hybrid PII pipeline:
-        //   1. Claude vision identifies PII strings + categories (high
-        //      semantic accuracy, low coord accuracy)
-        //   2. tesseract returns word-level bboxes (noisy text, precise
-        //      coords)
-        //   3. We match Claude's strings to tesseract's word positions to
-        //      get accurate redaction boxes. Falls back to Claude's coarse
-        //      box if no match is found.
-        const buf = await readFile(doc.originalPath);
-        const mediaType = (
-          ["image/jpeg", "image/png", "image/gif", "image/webp"].includes(
-            doc.originalMime,
-          )
-            ? doc.originalMime
-            : "image/jpeg"
-        ) as SupportedImageMime;
-        const claudeBoxes = await visionDetectPIIBoxes({
-          imageBuffer: buf,
+      // A PDF is checked page by page, as the same images that are exported.
+      const buf = await readFile(doc.originalPath);
+      const pages =
+        doc.originalMime === "application/pdf"
+          ? (await renderPdfPages(buf)).map((p) => p.jpeg)
+          : [buf];
+      const mediaType = (
+        ["image/png", "image/gif", "image/webp"].includes(doc.originalMime)
+          ? doc.originalMime
+          : "image/jpeg"
+      ) as SupportedImageMime;
+      for (const [page, image] of pages.entries()) {
+        const boxes = await findRedactions({
+          image,
           mediaType,
           caregiverFirstName: doc.caregiver.firstName,
         });
-        // OCR for precise word positions. Use the same image dimensions for
-        // bbox normalization.
-        const meta = await (await import("sharp")).default(buf).metadata();
-        const W = meta.width ?? 1;
-        const H = meta.height ?? 1;
-        let refined = claudeBoxes;
-        try {
-          const ocrWords = await recognizeWordBoxes(buf, W, H);
-          refined = locatePIIBoxesViaOCR(claudeBoxes, ocrWords);
-        } catch (err) {
-          console.error(
-            "[process] tesseract word-bbox lookup failed, using Claude boxes:",
-            err,
-          );
-        }
-        for (const b of refined) {
-          await prisma.redactionBox.create({
-            data: {
-              documentId: id,
-              page: 0,
-              x: b.x,
-              y: b.y,
-              width: b.width,
-              height: b.height,
-              source: "ai",
-              approved: true,
-              reason: `[${b.category}] ${b.excerpt}`,
-            },
-          });
-        }
-      } else if (ocrText) {
-        // PDF docs: text-only detection (no geometric boxes — too brittle
-        // to map text offsets to page coordinates). Stored as 0-geometry
-        // entries that surface in the review UI but don't auto-overlay.
-        const fullName = `${doc.caregiver.firstName} ${doc.caregiver.lastName}`;
-        const findings = await detectPII({
-          text: ocrText,
-          caregiverFullName: fullName,
+        await prisma.redactionBox.createMany({
+          data: boxes.map((b) => ({
+            documentId: id,
+            page,
+            x: b.x,
+            y: b.y,
+            width: b.width,
+            height: b.height,
+            source: "ai",
+            approved: true,
+            reason: `[${b.category}] ${b.excerpt}`,
+          })),
         });
-        for (const f of findings) {
-          await prisma.redactionBox.create({
-            data: {
-              documentId: id,
-              page: 0,
-              x: 0,
-              y: 0,
-              width: 0,
-              height: 0,
-              source: "ai",
-              reason: `[${f.category}] ${f.excerpt} — ${f.reason}`,
-            },
-          });
-        }
       }
     }
 
