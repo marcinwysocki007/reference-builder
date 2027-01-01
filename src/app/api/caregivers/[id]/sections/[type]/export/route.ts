@@ -48,6 +48,16 @@ export async function POST(_req: NextRequest, { params }: RouteCtx) {
       { status: 422 },
     );
   }
+  // Names are only covered once a document has been processed.
+  if (caregiver.documents.some((d) => d.status !== "READY")) {
+    return NextResponse.json(
+      {
+        error: "documents_not_processed",
+        hint: "Mindestens ein Dokument ist noch nicht fertig verarbeitet. Bitte erst verarbeiten, dann exportieren.",
+      },
+      { status: 422 },
+    );
+  }
 
   const docsForAI = caregiver.documents.map((d) => ({
     type: d.type,

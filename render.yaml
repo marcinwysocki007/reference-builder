@@ -1,34 +1,23 @@
 # Render Blueprint — one-click deploy.
-# Creates a Postgres database, a Web Service, and a 1 GB persistent disk
-# mounted at /var/data for caregiver photos, uploaded documents, and
-# generated export PDFs.
+# Creates a Web Service and a 1 GB persistent disk mounted at /var/data. The disk
+# holds the SQLite database, caregiver photos, uploaded documents and PDFs.
 #
 # After connecting this repo on Render:
 #   1. Render Dashboard → "New" → "Blueprint" → pick this repo
-#   2. Render creates DB + service + disk automatically
-#   3. Set the secret env vars (ANTHROPIC_API_KEY) in the service settings
-#   4. Wait ~5 min for first deploy
+#   2. Set ANTHROPIC_API_KEY and TOOL_PASSWORD in the service settings
+#   3. Wait ~5 min for first deploy
 #
 # See DEPLOY.md for the step-by-step.
-
-databases:
-  - name: pk-referenzen-db
-    plan: free  # 90-day trial; upgrade to "basic-256mb" ($7/mo) for prod
-    region: frankfurt  # EU central — low latency to PL/DE users
-    databaseName: pkreferenzen
-    user: pkreferenzen
 
 services:
   - type: web
     name: pk-referenzen
     runtime: node
     plan: starter  # $7/mo — needed for persistent disk + always-on
-    region: frankfurt  # must match the database region above
+    region: frankfurt  # EU central, low latency to PL/DE users
     branch: main
     buildCommand: npm ci && npm run build
-    # Runs after build, before the new version goes live — DB is reachable
-    # here, build-time it isn't yet.
-    preDeployCommand: npm run render:predeploy
+    # Applies the database schema, then starts the server.
     startCommand: npm start
     healthCheckPath: /api/health
     autoDeploy: true
@@ -39,15 +28,15 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "20.18.0"
-      - key: DATABASE_URL
-        fromDatabase:
-          name: pk-referenzen-db
-          property: connectionString
-      # Where uploaded files live on the persistent disk.
+      # Where the database and uploaded files live on the persistent disk.
       - key: STORAGE_DIR
         value: /var/data/storage
       # AI keys — set manually in Render dashboard (don't commit secrets).
       - key: ANTHROPIC_API_KEY
+        sync: false
+      # Password for the whole tool, at least 12 characters. Without it the
+      # tool stays closed.
+      - key: TOOL_PASSWORD
         sync: false
       - key: ANTHROPIC_MODEL
         value: claude-sonnet-4-6

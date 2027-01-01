@@ -5,6 +5,7 @@ import { promises as fs } from "node:fs";
 import { readFile } from "./storage";
 import { namesAgency } from "./agency-name";
 import { framedPortrait, pixelatePIIRegions } from "./image";
+import { renderPdfPages } from "./pdf-pages";
 import {
   DOCUMENT_TYPE_LABELS_DE_PLURAL,
   type DocumentType,
@@ -384,34 +385,27 @@ async function appendOriginalPages(
   try {
     const buf = await readFile(doc.originalPath);
     if (doc.originalMime === "application/pdf") {
-      const src = await PDFDocument.load(buf, { ignoreEncryption: true });
-      const indices = src.getPageIndices();
-      const copied = await pdf.copyPages(src, indices);
-      copied.forEach((p, i) => {
-        pdf.addPage(p);
-        const { width: pw, height: ph } = p.getSize();
-        applyRedactions(
-          p,
-          doc.redactionBoxes.filter((b) => b.page === i),
-          { x: 0, y: 0, width: pw, height: ph },
+      const pages = await renderPdfPages(buf);
+      for (const [i, p] of pages.entries()) {
+        const jpeg = await pixelatePIIRegions(
+          p.jpeg,
+          approvedBoxes(doc, i),
+          REDACT_PAD,
         );
-      });
+        const page = pdf.addPage([p.width, p.height]);
+        page.drawImage(await pdf.embedJpg(jpeg), {
+          x: 0,
+          y: 0,
+          width: p.width,
+          height: p.height,
+        });
+      }
     } else if (doc.originalMime.startsWith("image/")) {
       // Pre-process: pixelate any approved PII regions in the source image
       // before embedding. Pixelation blends with the document grain much
       // more naturally than an opaque overlay.
-      const approvedBoxes = doc.redactionBoxes.filter(
-        (b) => b.page === 0 && b.approved && b.width > 0 && b.height > 0,
-      );
-      const sourceBuf =
-        approvedBoxes.length > 0
-          ? await pixelatePIIRegions(buf, approvedBoxes, {
-              // Tight padding — OCR-anchored boxes are accurate to the
-              // word, so only need a thin halo to absorb anti-aliasing.
-              padX: 0.008,
-              padY: 0.006,
-            })
-          : buf;
+      const boxes = approvedBoxes(doc, 0);
+      const sourceBuf = await pixelatePIIRegions(buf, boxes, REDACT_PAD);
 
       const page = pdf.addPage([PAGE_W, PAGE_H]);
       const img =
@@ -433,42 +427,14 @@ async function appendOriginalPages(
   }
 }
 
-// Paper-cream "sticker" overlay used to hide PII without the visual harshness
-// of a black bar. Tones chosen to blend with typical scanned paper.
-const REDACT_FILL = rgb(0.965, 0.94, 0.86);
-const REDACT_BORDER = rgb(0.86, 0.83, 0.74);
+// Tight padding: OCR-anchored boxes are accurate to the word, so they only need
+// a thin halo to absorb anti-aliasing.
+const REDACT_PAD = { padX: 0.008, padY: 0.006 };
 
-// Apply redaction overlays to a page. `canvas` is the rectangle (in page
-// coords) onto which the normalized box coords were originally measured —
-// for embedded image docs that's the displayed image rect; for embedded PDF
-// pages it's the full page.
-function applyRedactions(
-  page: ReturnType<PDFDocument["addPage"]>,
-  boxes: ExportInput["documents"][number]["redactionBoxes"],
-  canvas: { x: number; y: number; width: number; height: number },
-) {
-  for (const b of boxes) {
-    if (!b.approved) continue;
-    if (b.width <= 0 || b.height <= 0) continue;
-    // Boxes are normalized 0..1 with origin TOP-LEFT of the canvas rect.
-    // pdf-lib uses origin BOTTOM-LEFT of the page, so we flip y.
-    const padX = canvas.width * 0.005;
-    const padY = canvas.height * 0.005;
-    const x = canvas.x + b.x * canvas.width - padX;
-    const y =
-      canvas.y + canvas.height - (b.y + b.height) * canvas.height - padY;
-    const w = b.width * canvas.width + 2 * padX;
-    const h = b.height * canvas.height + 2 * padY;
-    page.drawRectangle({
-      x,
-      y,
-      width: w,
-      height: h,
-      color: REDACT_FILL,
-      borderColor: REDACT_BORDER,
-      borderWidth: 0.4,
-    });
-  }
+function approvedBoxes(doc: ExportInput["documents"][number], page: number) {
+  return doc.redactionBoxes.filter(
+    (b) => b.page === page && b.approved && b.width > 0 && b.height > 0,
+  );
 }
 
 // Light sanitizer: Noto Sans handles most printable Unicode (including Polish,

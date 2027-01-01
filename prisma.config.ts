@@ -15,6 +15,6 @@ export default defineConfig({
     // it's missing — which is the right behaviour.
     url:
       process.env.DATABASE_URL ??
-      "postgresql://placeholder@localhost:5432/none",
+      "file:./placeholder.db",
   },
 });
