@@ -84,16 +84,15 @@ curl -X POST http://localhost:3000/api/exports \
 
 ## Branding
 
-Tool-UI und exportiertes PDF werden über Env-Variablen gebrandet — siehe `.env.example`.
+Die Tool-UI wird über Env-Variablen gebrandet — siehe `.env.example`. Die exportierten PDFs sind bewusst
+neutral: kein Firmenname, keine Internetadresse, keine Firmenfarbe. Familien sollen nicht sehen, für welche
+Agentur die Pflegekraft arbeitet. Eingescannte Originale werden nicht geprüft: Steht der Name dort, im Editor schwärzen.
 Standardmäßig ist alles neutral („Referenzen-Tool", grauer Akzent). Setze:
 
 ```bash
 BRAND_TOOL_NAME="Deine Firma · Referenzen"      # erscheint im UI-Header
-BRAND_PDF_NAME="Deine Firma"                    # erscheint auf dem PDF-Deckblatt
-BRAND_PDF_TAGLINE="Dein Slogan"                 # optional, unter dem Namen
-BRAND_PDF_FOOTER_URL="deine-firma.de"           # rechts unten im Footer
-BRAND_PDF_LOGO_PATH="./public/brand/logo.png"   # optional, ersetzt Name + Slogan im PDF
-BRAND_PRIMARY="#3b3b46"                         # Hex, Akzentfarbe Tool + PDF
+AGENCY_NAMES="Deine Firma"                      # diese Namen dürfen in keiner PDF stehen (Komma-getrennt)
+BRAND_PRIMARY="#3b3b46"                         # Hex, Akzentfarbe Tool
 BRAND_PRIMARY_SOFT="#d6d6dc"                    # Hex, weichere Variante (Section-Dividers etc.)
 BRAND_PRIMARY_TINT="#eeeef2"                    # Hex, ganz hellte Variante (Badges)
 ```

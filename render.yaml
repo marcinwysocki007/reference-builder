@@ -56,12 +56,9 @@ services:
       # Branding (Vitanas defaults — edit in dashboard for other orgs).
       - key: BRAND_TOOL_NAME
         value: "Vitanas · Referenzen"
-      - key: BRAND_PDF_NAME
+      # Names that must never appear in an exported PDF (comma-separated).
+      - key: AGENCY_NAMES
         value: Vitanas
-      - key: BRAND_PDF_FOOTER_URL
-        value: vitanas.pl
-      - key: BRAND_PDF_LOGO_PATH
-        value: ./public/brand/vitanas-logo-white.png
       - key: BRAND_PRIMARY
         value: "#E17369"
       - key: BRAND_PRIMARY_SOFT
